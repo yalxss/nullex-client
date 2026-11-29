@@ -36,9 +36,9 @@ Download the latest version from [GitHub Releases](https://github.com/yalxss/nul
 
 | File | Package | Architecture | Description |
 |---|---|---|---|
-| `Nullex_1.1.1_x64-setup.exe` | Installer | Windows x64 | Standard installer with desktop shortcuts |
+| `Nullex_1.1.0_x64-setup.exe` | Installer | Windows x64 | Standard installer with desktop shortcuts |
 | `Nullex_x64-portable.7z` | Portable | Windows x64 | Portable archive, zero installation required |
-| `Nullex_1.1.1_arm64-setup.exe` | Installer | Windows ARM64 | Native installer for Windows ARM64 devices |
+| `Nullex_1.1.0_arm64-setup.exe` | Installer | Windows ARM64 | Native installer for Windows ARM64 devices |
 | `Nullex_arm64-portable.7z` | Portable | Windows ARM64 | Native ARM64 portable archive |
 
 ## Development

@@ -5,14 +5,6 @@ All notable changes to **Nullex Client** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.1] - 2026-11-29
-
-### Fixed
-- Fixed external links and the subscription payment ("Оплатить") action using Tauri `openExternalUrl` with strict URL scheme validation (`http`, `https`, `tg`).
-- Hardened IPC file/path validation (`validate_safe_id`, `is_path_within`, file-picker read allowlist), default TLS certificate validation on subscription and image fetches, bounded archive extraction, and PowerShell firewall script escaping.
-- Improved updater reliability with local mixed-port HTTP proxy fallback, sanitized installer filenames, and SHA-256 verification when provided by GitHub Releases.
-- Improved core network-drop handling, PAC server locking/timeouts, Windows proxy flag cleanup, tray TUN elevation checks, floating window sync, and connection uptime tracking.
-
 ## [1.1.0] - 2026-11-14
 
 ### Added
