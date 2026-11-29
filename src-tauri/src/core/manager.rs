@@ -330,8 +330,12 @@ async fn test_profile_config(core_path: &Path) -> Result<(), String> {
 }
 
 async fn stop_core_inner(state: &Arc<AppState>, app_handle: Option<&AppHandle>) {
-    stop_mihomo_streams(state).await;
     stop_network_detection(state).await;
+    stop_core_process_inner(state, app_handle).await;
+}
+
+async fn stop_core_process_inner(state: &Arc<AppState>, app_handle: Option<&AppHandle>) {
+    stop_mihomo_streams(state).await;
     let pid = state.core_pid.swap(0, Ordering::SeqCst);
 
     // ── Service mode: ask service to stop first ──────────────────────────────
@@ -954,6 +958,10 @@ pub fn start_network_detection<'a>(
 
                 if online {
                     if state_clone.network_down_handled.swap(false, Ordering::SeqCst) {
+                        let _ = append_core_log_line(
+                            "Network restored, restarting core...",
+                        )
+                        .await;
                         let _ = restart_core(&state_clone, app_clone.as_ref()).await;
                     }
                     down_count = 0;
@@ -966,6 +974,19 @@ pub fn start_network_detection<'a>(
                             "Network lost detected, pausing core until network restores",
                         )
                         .await;
+                        let proxy_mode = app_cfg
+                            .get("proxyMode")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let only_active = app_cfg
+                            .get("onlyActiveDevice")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if proxy_mode {
+                            let _ = crate::sys::sysproxy::disable_sys_proxy(&state_clone, only_active).await;
+                        }
+                        let _guard = core_op_lock().lock().await;
+                        stop_core_process_inner(&state_clone, app_clone.as_ref()).await;
                     }
                 }
 

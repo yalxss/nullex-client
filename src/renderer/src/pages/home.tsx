@@ -4,7 +4,7 @@ import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { useGroups } from '@renderer/hooks/use-groups'
-import { triggerSysProxy, updateTrayIcon, mihomoHotReloadConfig, restartCore, isRunningAsAdmin, restartAsAdmin, checkTunStatus, runTunDiagnostics } from '@renderer/utils/ipc'
+import { triggerSysProxy, updateTrayIcon, mihomoHotReloadConfig, restartCore, isRunningAsAdmin, restartAsAdmin, checkTunStatus, runTunDiagnostics, openExternalUrl } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
@@ -40,7 +40,7 @@ const BG_PRESET_STORAGE_KEY = 'nullex_home_bg_preset'
 
 let connectionStartTime: number | null = null
 
-const ConnectedTimer = memo(({ active }: { active: boolean }) => {
+const ConnectedTimer = memo(({ active, coreStartedAt }: { active: boolean; coreStartedAt: number }) => {
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
@@ -51,16 +51,16 @@ const ConnectedTimer = memo(({ active }: { active: boolean }) => {
     }
 
     if (connectionStartTime === null) {
-      connectionStartTime = Date.now()
+      connectionStartTime = coreStartedAt > 0 ? coreStartedAt : Date.now()
     }
 
     const updateElapsed = (): void => {
-      setElapsed(Math.floor((Date.now() - connectionStartTime!) / 1000))
+      setElapsed(Math.max(0, Math.floor((Date.now() - connectionStartTime!) / 1000)))
     }
     updateElapsed()
     const interval = setInterval(updateElapsed, 1000)
     return () => clearInterval(interval)
-  }, [active])
+  }, [active, coreStartedAt])
 
   const hours = Math.floor(elapsed / 3600)
   const minutes = Math.floor((elapsed % 3600) / 60)
@@ -126,6 +126,7 @@ const Home: React.FC = () => {
     'connecting'
   )
 
+  const coreStartedAt = useCoreLifecycleStore((s) => s.startedAt)
   const coreProblem = useCoreLifecycleStore((s) => s.coreState.status === 'error')
   const isTunOn = !coreProblem && (tun?.enable ?? false)
   const isProxyOn = !coreProblem && proxyMode
@@ -188,7 +189,9 @@ const Home: React.FC = () => {
       ? { url: currentProfile.home, label: currentProfile.homeName }
       : currentProfile?.supportUrl
         ? { url: currentProfile.supportUrl, label: t('pages.home.renewSubscription') }
-        : null
+        : currentProfile?.home
+          ? { url: currentProfile.home, label: t('pages.home.renewSubscription') }
+          : null
   const expiryTitle = isExpired
     ? t('pages.home.subscriptionExpired')
     : daysRemaining === 0
@@ -219,6 +222,9 @@ const Home: React.FC = () => {
 
     setLoading(true)
     setLoadingDirection(targetMode === 'off' ? 'disconnecting' : 'connecting')
+    if (targetMode !== 'off' && connectionMode === 'off') {
+      connectionStartTime = Date.now()
+    }
 
     try {
       const tunWasEnabled = tun?.enable ?? false
@@ -511,7 +517,9 @@ const Home: React.FC = () => {
                       {renewAction ? (
                         <button
                           type="button"
-                          onClick={() => open(renewAction.url)}
+                          onClick={() => {
+                            openExternalUrl(renewAction.url).catch((e) => toast.error(`${e}`))
+                          }}
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-destructive/25 hover:bg-destructive/35 text-[11px] font-medium cursor-pointer shrink-0"
                         >
                           <CreditCard className="size-3" />
@@ -610,7 +618,7 @@ const Home: React.FC = () => {
                           <span>{statusText}</span>
                           {showConnectedTimer && (
                             <span className="tabular-nums text-foreground/80">
-                              • <ConnectedTimer active={isConnected} />
+                              • <ConnectedTimer active={isConnected} coreStartedAt={coreStartedAt} />
                             </span>
                           )}
                         </span>

@@ -7,8 +7,8 @@ use crate::core::profile_updater::{add_profile_updater, remove_profile_updater};
 use crate::state::AppState;
 use crate::utils::device_info::{get_device_model, get_device_os, get_hwid, get_os_version};
 use crate::utils::dirs::{
-    data_dir, mihomo_core_path, mihomo_profile_work_dir, mihomo_work_dir, profile_config_path,
-    profile_path, profiles_dir, rule_path, rules_dir,
+    data_dir, is_path_within, mihomo_core_path, mihomo_profile_work_dir, mihomo_work_dir,
+    profile_config_path, profile_path, profiles_dir, rule_path, rules_dir, validate_safe_id,
 };
 use crate::utils::i18n::tr;
 use crate::utils::sub_converter::{
@@ -151,6 +151,9 @@ pub async fn change_current_profile(
     app_handle: Option<&AppHandle>,
     id: &str,
 ) -> Result<(), String> {
+    if !id.is_empty() {
+        validate_safe_id(id)?;
+    }
     let new_item = {
         let _guard = state.profile_lock.lock().await;
         let mut cfg = get_profile_config(state, true).await?;
@@ -297,6 +300,7 @@ pub async fn remove_profile_item(
     app_handle: Option<&AppHandle>,
     id: &str,
 ) -> Result<(), String> {
+    validate_safe_id(id)?;
     let was_current = {
         let _guard = state.profile_lock.lock().await;
         let mut cfg = get_profile_config(state, true).await?;
@@ -486,6 +490,7 @@ fn is_bool_header_true(val: &str) -> bool {
 }
 
 async fn write_profile_yaml(id: &str, content: &str) -> Result<(), String> {
+    validate_safe_id(id)?;
     let dir = profiles_dir();
     let _ = tokio::fs::create_dir_all(&dir).await;
     let target = profile_path(id);
@@ -512,13 +517,15 @@ pub async fn create_profile(
         .cloned()
         .ok_or_else(|| "Profile item must be an object".to_string())?;
 
-    let id = obj
+    let id = match obj
         .get("id")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(generate_profile_id);
+    {
+        Some(raw) => validate_safe_id(raw)?.to_string(),
+        None => generate_profile_id(),
+    };
     obj.insert("id".into(), Value::String(id.clone()));
 
     let p_type = obj
@@ -563,6 +570,9 @@ pub async fn create_profile(
         }
 
         let parsed_url = Url::parse(&url_str).map_err(|e| format!("Invalid subscription URL: {e}"))?;
+        if !matches!(parsed_url.scheme(), "http" | "https") {
+            return Err("Subscription URL must use http or https".to_string());
+        }
         let app_cfg = get_app_config(state, false).await.unwrap_or_default();
         let disable_hwid = app_cfg
             .get("disableHwid")
@@ -584,10 +594,15 @@ pub async fn create_profile(
         }
 
         let use_proxy = obj.get("useProxy").and_then(Value::as_bool).unwrap_or(false);
+        let allow_insecure_tls = obj
+            .get("allowInsecureTls")
+            .and_then(Value::as_bool)
+            .or_else(|| app_cfg.get("allowInsecureSubTls").and_then(Value::as_bool))
+            .unwrap_or(false);
         let mut client_builder = Client::builder()
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::limited(10))
-            .danger_accept_invalid_certs(true);
+            .danger_accept_invalid_certs(allow_insecure_tls);
 
         if use_proxy {
             if let Some(port) = get_runtime_proxy_port(state).await {
@@ -775,9 +790,6 @@ pub async fn create_profile(
         if let Some(ann) = header_str(&fetched_headers, "announce") {
             obj.insert("announce".into(), json!(decode_header_value(&ann)));
         }
-        if let Some(css) = header_str(&fetched_headers, "custom-css") {
-            obj.insert("customCss".into(), json!(decode_header_value(&css)));
-        }
 
         obj.insert("updated".into(), json!(Utc::now().timestamp_millis()));
         return Ok(Value::Object(obj));
@@ -836,6 +848,7 @@ pub async fn get_profile(state: &Arc<AppState>, id: Option<&str>) -> Result<Valu
 }
 
 pub async fn get_profile_str(id: &str) -> Result<String, String> {
+    validate_safe_id(id)?;
     let path = profile_path(id);
     if !path.exists() {
         return Ok(String::new());
@@ -868,10 +881,14 @@ pub async fn set_profile_str(
     Ok(())
 }
 
-fn resolve_work_file_path(state_cfg: &Value, current_id: Option<&str>, id: &str) -> PathBuf {
+fn resolve_work_file_path(state_cfg: &Value, current_id: Option<&str>, id: &str) -> Result<PathBuf, String> {
+    let root = data_dir();
     let p = Path::new(id);
     if p.is_absolute() {
-        return p.to_path_buf();
+        if !is_path_within(p, &root) {
+            return Err("Access denied: file path outside Nullex data directory".to_string());
+        }
+        return Ok(p.to_path_buf());
     }
     let diff_work_dir = state_cfg
         .get("diffWorkDir")
@@ -883,21 +900,27 @@ fn resolve_work_file_path(state_cfg: &Value, current_id: Option<&str>, id: &str)
         mihomo_work_dir()
     };
     let work_candidate = base.join(id);
+    if !is_path_within(&work_candidate, &root) {
+        return Err("Access denied: invalid relative file path".to_string());
+    }
     if work_candidate.exists() {
-        return work_candidate;
+        return Ok(work_candidate);
     }
-    let data_candidate = data_dir().join(id);
+    let data_candidate = root.join(id);
+    if !is_path_within(&data_candidate, &root) {
+        return Err("Access denied: invalid relative file path".to_string());
+    }
     if data_candidate.exists() {
-        return data_candidate;
+        return Ok(data_candidate);
     }
-    work_candidate
+    Ok(work_candidate)
 }
 
 pub async fn get_file_str(state: &Arc<AppState>, id: &str) -> Result<String, String> {
     let app_cfg = get_app_config(state, false).await.unwrap_or_default();
     let prof_cfg = get_profile_config(state, false).await.unwrap_or_default();
     let current = prof_cfg.get("current").and_then(Value::as_str);
-    let path = resolve_work_file_path(&app_cfg, current, id);
+    let path = resolve_work_file_path(&app_cfg, current, id)?;
     if !path.exists() {
         return Ok(String::new());
     }
@@ -910,7 +933,7 @@ pub async fn set_file_str(state: &Arc<AppState>, id: &str, content: &str) -> Res
     let app_cfg = get_app_config(state, false).await.unwrap_or_default();
     let prof_cfg = get_profile_config(state, false).await.unwrap_or_default();
     let current = prof_cfg.get("current").and_then(Value::as_str);
-    let path = resolve_work_file_path(&app_cfg, current, id);
+    let path = resolve_work_file_path(&app_cfg, current, id)?;
     if let Some(parent) = path.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
@@ -920,6 +943,7 @@ pub async fn set_file_str(state: &Arc<AppState>, id: &str, content: &str) -> Res
 }
 
 pub async fn get_rule_str(id: &str) -> Result<String, String> {
+    validate_safe_id(id)?;
     let path = rule_path(id);
     if !path.exists() {
         return Ok(String::new());
@@ -930,6 +954,7 @@ pub async fn get_rule_str(id: &str) -> Result<String, String> {
 }
 
 pub async fn set_rule_str(id: &str, content: &str) -> Result<(), String> {
+    validate_safe_id(id)?;
     let _ = tokio::fs::create_dir_all(rules_dir()).await;
     tokio::fs::write(rule_path(id), content)
         .await
@@ -941,6 +966,10 @@ pub async fn convert_mrs_ruleset(
     file_path: &str,
     behavior: &str,
 ) -> Result<String, String> {
+    let behavior_norm = behavior.trim().to_ascii_lowercase();
+    if !matches!(behavior_norm.as_str(), "domain" | "ipcidr" | "classical") {
+        return Err("Invalid ruleset behavior".to_string());
+    }
     let app_cfg = get_app_config(state, false).await.unwrap_or_default();
     let prof_cfg = get_profile_config(state, false).await.unwrap_or_default();
     let core = app_cfg
@@ -961,6 +990,9 @@ pub async fn convert_mrs_ruleset(
     } else {
         mihomo_work_dir().join(file_path)
     };
+    if !is_path_within(&full_path, &data_dir()) {
+        return Err("Access denied: ruleset path outside Nullex data directory".to_string());
+    }
 
     let tmp_name = format!("mrs-convert-{}.txt", generate_profile_id());
     let tmp_path = std::env::temp_dir().join(tmp_name);
@@ -968,7 +1000,7 @@ pub async fn convert_mrs_ruleset(
     let mut cmd = Command::new(&core_path);
     cmd.args([
         "convert-ruleset",
-        behavior,
+        behavior_norm.as_str(),
         "mrs",
         &full_path.to_string_lossy(),
         &tmp_path.to_string_lossy(),

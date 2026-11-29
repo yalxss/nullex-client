@@ -3,8 +3,8 @@ use crate::core::factory::get_runtime_config;
 use crate::state::AppState;
 use crate::sys::autorun::xml_escape;
 use crate::utils::dirs::{
-    app_config_path, controled_mihomo_config_path, data_dir, exe_path, mihomo_core_path,
-    profile_path, resources_files_dir, task_dir,
+    app_config_path, controled_mihomo_config_path, data_dir, exe_path, is_path_within,
+    mihomo_core_path, profile_path, resources_files_dir, task_dir,
 };
 use crate::utils::elevation::{exec_with_elevation, is_running_as_admin};
 use arboard::Clipboard;
@@ -38,6 +38,29 @@ fn encode_utf16le_bom(text: &str) -> Vec<u8> {
     out
 }
 
+const MAX_TEXT_READ_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn validate_external_url(raw_url: &str) -> Result<String, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Err("Empty URL".to_string());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" | "tg" => Ok(parsed.to_string()),
+        other => Err(format!("Blocked unsafe URL scheme: {other}")),
+    }
+}
+
+pub fn open_external_url(app_handle: &AppHandle, raw_url: &str) -> Result<(), String> {
+    let valid = validate_external_url(raw_url)?;
+    app_handle
+        .opener()
+        .open_url(valid, None::<String>)
+        .map_err(|e| format!("Failed opening external URL: {e}"))
+}
+
 pub fn get_file_path_dialog(app_handle: &AppHandle, extensions: &[String]) -> Option<Vec<String>> {
     let mut builder = app_handle.dialog().file();
     if !extensions.is_empty() {
@@ -49,8 +72,41 @@ pub fn get_file_path_dialog(app_handle: &AppHandle, extensions: &[String]) -> Op
         .map(|paths| paths.into_iter().map(|p| p.to_string()).collect())
 }
 
-pub async fn read_text_file(file_path: &str) -> Result<String, String> {
-    tokio::fs::read_to_string(file_path)
+pub fn allow_read_paths(state: &AppState, paths: &[String]) {
+    if let Ok(mut set) = state.allowed_read_paths.lock() {
+        for p in paths {
+            let pb = std::path::PathBuf::from(p);
+            if let Ok(canon) = std::fs::canonicalize(&pb) {
+                set.insert(canon);
+            }
+            set.insert(pb);
+        }
+    }
+}
+
+pub async fn read_text_file(state: &Arc<AppState>, file_path: &str) -> Result<String, String> {
+    let path = Path::new(file_path);
+    let in_data = is_path_within(path, &data_dir());
+    let is_dialog_allowed = state
+        .allowed_read_paths
+        .lock()
+        .map(|set| {
+            set.contains(path)
+                || std::fs::canonicalize(path)
+                    .map(|c| set.contains(&c))
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    if !in_data && !is_dialog_allowed {
+        return Err("Access denied: file was not selected or inside Nullex data directory".to_string());
+    }
+    let meta = tokio::fs::metadata(path)
+        .await
+        .map_err(|e| format!("Failed inspecting file '{}': {e}", file_path))?;
+    if meta.len() > MAX_TEXT_READ_BYTES {
+        return Err("Selected file exceeds 20 MB limit".to_string());
+    }
+    tokio::fs::read_to_string(path)
         .await
         .map_err(|e| format!("Failed reading file '{}': {e}", file_path))
 }
@@ -91,25 +147,40 @@ pub async fn setup_firewall() -> Result<(), String> {
         .to_string();
     let app_p = exe_path().to_string_lossy().to_string();
 
+    let ps_escape = |s: &str| s.replace('\'', "''");
+    let mihomo_esc = ps_escape(&mihomo_p);
+    let alpha_esc = ps_escape(&alpha_p);
+    let app_esc = ps_escape(&app_p);
+
     let ps_script = format!(
         r#"
 Remove-NetFirewallRule -DisplayName "mihomo" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "mihomo-alpha" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "Nullex" -ErrorAction SilentlyContinue
-if (Test-Path "{mihomo_p}") {{
-  New-NetFirewallRule -DisplayName "mihomo" -Direction Inbound -Action Allow -Program "{mihomo_p}" -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
+$m = '{mihomo_esc}'
+$a = '{alpha_esc}'
+$app = '{app_esc}'
+if (Test-Path -LiteralPath $m) {{
+  New-NetFirewallRule -DisplayName "mihomo" -Direction Inbound -Action Allow -Program $m -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
 }}
-if (Test-Path "{alpha_p}") {{
-  New-NetFirewallRule -DisplayName "mihomo-alpha" -Direction Inbound -Action Allow -Program "{alpha_p}" -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
+if (Test-Path -LiteralPath $a) {{
+  New-NetFirewallRule -DisplayName "mihomo-alpha" -Direction Inbound -Action Allow -Program $a -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
 }}
-if (Test-Path "{app_p}") {{
-  New-NetFirewallRule -DisplayName "Nullex" -Direction Inbound -Action Allow -Program "{app_p}" -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
+if (Test-Path -LiteralPath $app) {{
+  New-NetFirewallRule -DisplayName "Nullex" -Direction Inbound -Action Allow -Program $app -Enabled True -Profile Any -ErrorAction SilentlyContinue | Out-Null
 }}
 "#
     );
 
-    let tmp_ps = std::env::temp_dir().join("nullex-firewall.ps1");
-    let _ = tokio::fs::write(&tmp_ps, ps_script).await;
+    let nonce = format!(
+        "{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    );
+    let tmp_ps = task_dir().join(format!("nullex-fw-{nonce}.ps1"));
+    tokio::fs::write(&tmp_ps, ps_script)
+        .await
+        .map_err(|e| format!("Failed writing firewall script: {e}"))?;
     let res = exec_with_elevation(
         "powershell.exe",
         &[
@@ -425,11 +496,13 @@ pub async fn get_image_data_url(state: &Arc<AppState>, url: &str) -> Result<Stri
     if url.starts_with("data:") {
         return Ok(url.to_string());
     }
+    let parsed = url::Url::parse(url.trim()).map_err(|e| format!("Invalid image URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Image URL must use http or https".to_string());
+    }
     let rt = get_runtime_config(state).await.unwrap_or_default();
     let port = rt.get("mixed-port").and_then(Value::as_u64).unwrap_or(0);
-    let mut builder = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .danger_accept_invalid_certs(true);
+    let mut builder = Client::builder().timeout(Duration::from_secs(15));
     if port > 0 && port <= u16::MAX as u64 {
         if let Ok(proxy) = Proxy::all(format!("http://127.0.0.1:{port}")) {
             builder = builder.proxy(proxy);
@@ -439,12 +512,17 @@ pub async fn get_image_data_url(state: &Arc<AppState>, url: &str) -> Result<Stri
         .build()
         .map_err(|e| format!("Failed creating image client: {e}"))?;
     let resp = client
-        .get(url)
+        .get(parsed.as_str())
         .send()
         .await
         .map_err(|e| format!("Image request failed: {e}"))?
         .error_for_status()
         .map_err(|e| format!("Image HTTP error: {e}"))?;
+    if let Some(cl) = resp.content_length() {
+        if cl > MAX_IMAGE_BYTES as u64 {
+            return Err("Image exceeds maximum allowed size (5 MB)".to_string());
+        }
+    }
     let mime = resp
         .headers()
         .get("content-type")
@@ -455,6 +533,9 @@ pub async fn get_image_data_url(state: &Arc<AppState>, url: &str) -> Result<Stri
         .bytes()
         .await
         .map_err(|e| format!("Failed reading image bytes: {e}"))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("Image exceeds maximum allowed size (5 MB)".to_string());
+    }
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
 }
 
@@ -556,5 +637,15 @@ mod tests {
         assert!(is_virtual_interface_name("Radmin VPN"));
         assert!(!is_virtual_interface_name("Wi-Fi"));
         assert!(!is_virtual_interface_name("Ethernet"));
+    }
+
+    #[test]
+    fn validates_external_urls_safely() {
+        assert!(validate_external_url("https://t.me/nullex").is_ok());
+        assert!(validate_external_url("http://127.0.0.1:9090/ui/").is_ok());
+        assert!(validate_external_url("tg://resolve?domain=nullex").is_ok());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_external_url("").is_err());
     }
 }

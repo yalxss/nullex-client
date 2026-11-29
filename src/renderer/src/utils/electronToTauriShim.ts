@@ -77,6 +77,17 @@ if (typeof document !== 'undefined') {
   })
 }
 
+function cleanupChannelIfEmpty(channel: string): void {
+  const set = listenersMap.get(channel)
+  if (set && set.size > 0) return
+  listenersMap.delete(channel)
+  const unlistenPromise = tauriUnlistens.get(channel)
+  if (unlistenPromise) {
+    tauriUnlistens.delete(channel)
+    unlistenPromise.then((fn) => fn()).catch(() => {})
+  }
+}
+
 const ipcRendererShim = {
   invoke: async (channel: string, ...args: unknown[]): Promise<unknown> => {
     if (channel === 'readTextFile' && typeof args[0] === 'string' && args[0].startsWith('tauri-drop-file://')) {
@@ -114,9 +125,11 @@ const ipcRendererShim = {
   },
   removeListener: (channel: string, listener: IpcListener): void => {
     listenersMap.get(channel)?.delete(listener)
+    cleanupChannelIfEmpty(channel)
   },
   removeAllListeners: (channel: string): void => {
     listenersMap.delete(channel)
+    cleanupChannelIfEmpty(channel)
   }
 }
 

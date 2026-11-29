@@ -39,10 +39,10 @@ use crate::service::manager::{
 use crate::state::AppState;
 use crate::sys::autorun::{check_auto_run, disable_auto_run, enable_auto_run};
 use crate::sys::misc::{
-    check_elevate_task, copy_env, decline_elevation, delete_elevate_task, get_app_name,
-    get_file_path_dialog, get_icon_data_url, get_image_data_url, get_interfaces, open_data_dir,
-    open_file_by_id, open_uwp_tool, read_text_file, reset_app_config, restart_as_admin,
-    setup_firewall,
+    allow_read_paths, check_elevate_task, copy_env, decline_elevation, delete_elevate_task,
+    get_app_name, get_file_path_dialog, get_icon_data_url, get_image_data_url, get_interfaces,
+    open_data_dir, open_external_url, open_file_by_id, open_uwp_tool, read_text_file,
+    reset_app_config, restart_as_admin, setup_firewall,
 };
 use crate::sys::sysproxy::{disable_sys_proxy, trigger_sys_proxy};
 use crate::utils::dirs::installed_cores;
@@ -436,11 +436,19 @@ pub async fn ipc_invoke(
             let picked = tokio::task::spawn_blocking(move || get_file_path_dialog(&ah, &exts))
                 .await
                 .map_err(|e| e.to_string())?;
+            if let Some(ref paths) = picked {
+                allow_read_paths(st, paths);
+            }
             Ok(json!(picked))
         }
         "readTextFile" => {
             let path = arg_str(&args, 0).unwrap_or("");
-            read_text_file(path).await.map(|s| json!(s))
+            read_text_file(st, path).await.map(|s| json!(s))
+        }
+        "openExternalUrl" => {
+            let url = arg_str(&args, 0).unwrap_or("");
+            open_external_url(&app_handle, url)?;
+            Ok(Value::Null)
         }
         "openFile" => {
             let id = arg_str(&args, 0).unwrap_or("");
@@ -452,7 +460,16 @@ pub async fn ipc_invoke(
             Ok(Value::Null)
         }
         "getVersion" => Ok(json!(env!("CARGO_PKG_VERSION"))),
-        "getPlatform" => Ok(json!("win32")),
+        "getPlatform" => {
+            let plat = if cfg!(windows) {
+                "win32"
+            } else if cfg!(target_os = "macos") {
+                "darwin"
+            } else {
+                "linux"
+            };
+            Ok(json!(plat))
+        }
         "getUserAgent" => Ok(json!(get_default_user_agent())),
         "getInterfaces" => Ok(get_interfaces()),
         "copyEnv" => {
@@ -604,7 +621,7 @@ pub async fn ipc_invoke(
             apply_theme(st, &app_handle, t).await?;
             Ok(Value::Null)
         }
-        "checkUpdate" => check_update().await.map(|v| v.unwrap_or(Value::Null)),
+        "checkUpdate" => check_update(st).await.map(|v| v.unwrap_or(Value::Null)),
         "downloadAndInstallUpdate" => {
             let v = arg_str(&args, 0).unwrap_or("");
             download_and_install_update(st, &app_handle, v).await?;

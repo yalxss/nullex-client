@@ -7,6 +7,7 @@ use crate::state::AppState;
 use crate::sys::misc::copy_env;
 use crate::sys::sysproxy::{disable_sys_proxy, trigger_sys_proxy};
 use crate::utils::dirs::app_icons_dir;
+use crate::utils::elevation::is_running_as_admin;
 use crate::utils::i18n::tr;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -209,14 +210,34 @@ async fn handle_menu_action(state: &Arc<AppState>, app_handle: &AppHandle, id: &
                     .and_then(|t| t.get("enable"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let next = !current;
+                if next {
+                    let app_cfg = get_app_config(state, false).await.unwrap_or_default();
+                    let service_mode =
+                        app_cfg.get("corePermissionMode").and_then(Value::as_str) == Some("service");
+                    if !service_mode && !is_running_as_admin() {
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                        let _ = app_handle.emit("ipc-needs-admin-setup", json!([]));
+                        return;
+                    }
+                }
                 let _ = patch_controled_mihomo_config(
                     state,
                     Some(app_handle),
-                    json!({ "tun": { "enable": !current } }),
+                    json!({ "tun": { "enable": next } }),
                 )
                 .await;
-                let _ = crate::core::manager::restart_core(state, Some(app_handle)).await;
+                if current {
+                    let _ = crate::core::manager::restart_core(state, Some(app_handle)).await;
+                } else if mihomo_hot_reload_config(state, Some(app_handle)).await.is_err() {
+                    let _ = crate::core::manager::restart_core(state, Some(app_handle)).await;
+                }
                 let _ = app_handle.emit("ipc-controledMihomoConfigUpdated", json!([]));
+                let _ = app_handle.emit("ipc-floatingUpdated", json!([]));
                 request_tray_menu_update(state, app_handle);
             }
         }

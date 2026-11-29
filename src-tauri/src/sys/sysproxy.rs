@@ -160,7 +160,7 @@ pub fn disable_sys_proxy_sync(_only_active_device: bool) {
             KEY_SET_VALUE,
         ) {
             let _ = settings.set_value("ProxyEnable", &0u32);
-            let _ = settings.set_value("AutoConfigURL", &"");
+            let _ = settings.delete_value("AutoConfigURL");
         }
 
         if let Ok(connections) = hkcu.open_subkey_with_flags(
@@ -170,8 +170,8 @@ pub fn disable_sys_proxy_sync(_only_active_device: bool) {
             for name in ["DefaultConnectionSettings", "SavedLegacySettings"] {
                 if let Ok(mut bytes) = connections.get_raw_value(name) {
                     if bytes.bytes.len() > 8 {
-                        // Byte 8 is flags: 0x01 = Direct connection (proxy disabled)
-                        bytes.bytes[8] = 0x01;
+                        // Clear manual proxy (0x02), auto-proxy URL (0x04), and auto-detect (0x08), keeping direct bit (0x01)
+                        bytes.bytes[8] = (bytes.bytes[8] & !0x0E) | 0x01;
                         let _ = connections.set_raw_value(name, &bytes);
                     }
                 }

@@ -13,6 +13,18 @@ use zip::ZipArchive;
 
 const THEMES_ZIP_URL: &str =
     "https://github.com/mihomo-party-org/theme-hub/releases/download/latest/themes.zip";
+const MAX_THEME_ZIP_BYTES: usize = 20 * 1024 * 1024;
+const MAX_THEME_CSS_BYTES: usize = 2 * 1024 * 1024;
+const MAX_THEME_ENTRIES: usize = 128;
+
+fn read_bounded_css<R: Read>(reader: R) -> Option<String> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take((MAX_THEME_CSS_BYTES + 1) as u64);
+    if limited.read_to_end(&mut buf).is_err() || buf.len() > MAX_THEME_CSS_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
 
 pub async fn resolve_themes() -> Result<Vec<Value>, String> {
     let dir = themes_dir();
@@ -46,16 +58,27 @@ pub async fn fetch_themes(state: &Arc<AppState>) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Failed building theme HTTP client: {e}"))?;
 
-    let zip_bytes = client
+    let resp = client
         .get(THEMES_ZIP_URL)
         .send()
         .await
         .map_err(|e| format!("Failed fetching themes: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("Theme server error: {e}"))?
+        .map_err(|e| format!("Theme server error: {e}"))?;
+
+    if let Some(cl) = resp.content_length() {
+        if cl > MAX_THEME_ZIP_BYTES as u64 {
+            return Err("Themes archive exceeds maximum allowed size".to_string());
+        }
+    }
+
+    let zip_bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Failed reading theme bytes: {e}"))?;
+    if zip_bytes.len() > MAX_THEME_ZIP_BYTES {
+        return Err("Themes archive exceeds maximum allowed size".to_string());
+    }
 
     let dir = themes_dir();
     let _ = tokio::fs::create_dir_all(&dir).await;
@@ -63,9 +86,10 @@ pub async fn fetch_themes(state: &Arc<AppState>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
             .map_err(|e| format!("Invalid theme zip: {e}"))?;
-        for i in 0..archive.len() {
-            let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-            if file.is_dir() {
+        let count = archive.len().min(MAX_THEME_ENTRIES);
+        for i in 0..count {
+            let file = archive.by_index(i).map_err(|e| e.to_string())?;
+            if file.is_dir() || file.size() > MAX_THEME_CSS_BYTES as u64 {
                 continue;
             }
             let Some(name) = Path::new(file.name())
@@ -76,8 +100,7 @@ pub async fn fetch_themes(state: &Arc<AppState>) -> Result<(), String> {
                 continue;
             };
             if name.ends_with(".css") {
-                let mut buf = String::new();
-                if file.read_to_string(&mut buf).is_ok() {
+                if let Some(buf) = read_bounded_css(file) {
                     let _ = std::fs::write(dir.join(name), buf);
                 }
             }
@@ -97,6 +120,12 @@ pub async fn import_themes(files: Vec<String>) -> Result<(), String> {
             continue;
         }
         if f.to_ascii_lowercase().ends_with(".zip") {
+            let meta = tokio::fs::metadata(src)
+                .await
+                .map_err(|e| format!("Failed inspecting theme zip: {e}"))?;
+            if meta.len() > MAX_THEME_ZIP_BYTES as u64 {
+                return Err("Theme zip exceeds maximum allowed size".to_string());
+            }
             let bytes = tokio::fs::read(src)
                 .await
                 .map_err(|e| format!("Failed reading theme zip: {e}"))?;
@@ -104,16 +133,19 @@ pub async fn import_themes(files: Vec<String>) -> Result<(), String> {
             tokio::task::spawn_blocking(move || -> Result<(), String> {
                 let mut archive = ZipArchive::new(Cursor::new(bytes))
                     .map_err(|e| format!("Invalid theme zip: {e}"))?;
-                for i in 0..archive.len() {
-                    let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                let count = archive.len().min(MAX_THEME_ENTRIES);
+                for i in 0..count {
+                    let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    if entry.is_dir() || entry.size() > MAX_THEME_CSS_BYTES as u64 {
+                        continue;
+                    }
                     if let Some(name) = Path::new(entry.name())
                         .file_name()
                         .and_then(|s| s.to_str())
                         .map(str::to_string)
                     {
                         if name.ends_with(".css") {
-                            let mut buf = String::new();
-                            if entry.read_to_string(&mut buf).is_ok() {
+                            if let Some(buf) = read_bounded_css(entry) {
                                 let _ = std::fs::write(dir_clone.join(name), buf);
                             }
                         }
@@ -124,8 +156,12 @@ pub async fn import_themes(files: Vec<String>) -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())??;
         } else if f.to_ascii_lowercase().ends_with(".css") {
-            if let Some(name) = src.file_name() {
-                let _ = tokio::fs::copy(src, dir.join(name)).await;
+            if let Ok(meta) = tokio::fs::metadata(src).await {
+                if meta.len() <= MAX_THEME_CSS_BYTES as u64 {
+                    if let Some(name) = src.file_name() {
+                        let _ = tokio::fs::copy(src, dir.join(name)).await;
+                    }
+                }
             }
         }
     }

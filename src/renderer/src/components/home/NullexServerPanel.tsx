@@ -18,7 +18,7 @@ import {
   Zap
 } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
-import { mihomoChangeProxy, mihomoCloseAllConnections, mihomoGroupDelay, mihomoProxyDelay } from '@renderer/utils/ipc'
+import { mihomoChangeProxy, mihomoCloseAllConnections, mihomoGroupDelay, mihomoProxyDelay, openExternalUrl } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useGroups } from '@renderer/hooks/use-groups'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
@@ -321,11 +321,11 @@ export const NullexServerPanel: React.FC<NullexServerPanelProps> = ({
                     </div>
                   </div>
                 )}
-                {currentProfile.supportUrl && /^https?:\/\//i.test(currentProfile.supportUrl) && (
+                {currentProfile.supportUrl && /^(https?|tg):\/\//i.test(currentProfile.supportUrl) && (
                   <button
                     type="button"
                     data-guide="home-support-link"
-                    onClick={() => open(currentProfile.supportUrl)}
+                    onClick={() => openExternalUrl(currentProfile.supportUrl).catch((e) => toast.error(`${e}`))}
                     className="w-full h-7 rounded-md bg-secondary hover:bg-accent text-foreground font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Send className="size-3" />

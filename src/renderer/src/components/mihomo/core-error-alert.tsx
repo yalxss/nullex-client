@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { CircleAlert } from 'lucide-react'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { dismissCoreError, useCoreLifecycleStore } from '@renderer/store/core-lifecycle-store'
-import { restartCore } from '@renderer/utils/ipc'
+import { openExternalUrl, restartCore } from '@renderer/utils/ipc'
+import { toast } from 'sonner'
 import { Spinner } from '@renderer/components/ui/spinner'
 import {
   AlertDialog,
@@ -90,7 +91,9 @@ const CoreErrorAlert: React.FC = () => {
             </AlertDialogAction>
           ) : (
             supportUrl && (
-              <AlertDialogAction onClick={() => open(supportUrl)}>
+              <AlertDialogAction
+                onClick={() => openExternalUrl(supportUrl).catch((e) => toast.error(`${e}`))}
+              >
                 {t('pages.profiles.support')}
               </AlertDialogAction>
             )

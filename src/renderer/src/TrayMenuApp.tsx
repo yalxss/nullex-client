@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { IoRefresh, IoClose, IoCheckmarkCircle } from 'react-icons/io5'
 import { useGroups } from './hooks/use-groups'
-import { mihomoChangeProxy, mihomoGroupDelay, mihomoCloseAllConnections } from './utils/ipc'
+import { mihomoChangeProxy, mihomoGroupDelay, mihomoCloseAllConnections, closeMainWindow } from './utils/ipc'
 import { useAppConfig } from './hooks/use-app-config'
 import { calcTraffic } from './utils/calc'
 import { t } from 'i18next'
@@ -29,16 +29,17 @@ const TrayMenuApp: React.FC = () => {
   const [testingGroup, setTestingGroup] = useState<string | null>(null)
 
   useEffect(() => {
-    window.electron.ipcRenderer.on('mihomoTraffic', (_e, info: TrafficData) => {
+    const onTraffic = (_e: unknown, info: TrafficData): void => {
       setTraffic(info)
-    })
+    }
+    window.electron.ipcRenderer.on('mihomoTraffic', onTraffic)
     return () => {
-      window.electron.ipcRenderer.removeAllListeners('mihomoTraffic')
+      window.electron.ipcRenderer.removeListener('mihomoTraffic', onTraffic)
     }
   }, [])
 
   const handleClose = (): void => {
-    window.electron.ipcRenderer.send('customTray:close')
+    closeMainWindow().catch(() => {})
   }
 
   const handleRefresh = (): void => {

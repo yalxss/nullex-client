@@ -2,6 +2,8 @@ import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CircleAlert } from 'lucide-react'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
+import { openExternalUrl } from '@renderer/utils/ipc'
+import { toast } from 'sonner'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,7 +45,7 @@ const HwidLimitAlert = () => {
           {supportUrl && (
             <AlertDialogAction
               onClick={() => {
-                open(supportUrl)
+                openExternalUrl(supportUrl).catch((e) => toast.error(`${e}`))
                 clearHwidLimitError()
               }}
             >

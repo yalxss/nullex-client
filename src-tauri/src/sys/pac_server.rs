@@ -3,10 +3,17 @@ use crate::core::factory::get_runtime_config;
 use crate::state::AppState;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Mutex};
+
+static PAC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn pac_lock() -> &'static Mutex<()> {
+    PAC_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 const DEFAULT_PAC: &str = r#"function FindProxyForURL(url, host) {
   return "PROXY 127.0.0.1:%mixed-port%; SOCKS5 127.0.0.1:%mixed-port%; DIRECT;";
@@ -24,6 +31,7 @@ async fn bind_pac_listener() -> Result<TcpListener, String> {
 }
 
 pub async fn start_pac_server(state: &Arc<AppState>) -> Result<u16, String> {
+    let _guard = pac_lock().lock().await;
     let existing = state.pac_port.load(Ordering::SeqCst);
     if existing != 0 {
         return Ok(existing);
@@ -53,7 +61,11 @@ pub async fn start_pac_server(state: &Arc<AppState>) -> Result<u16, String> {
                     let st = state_clone.clone();
                     tokio::spawn(async move {
                         let mut buf = [0u8; 2048];
-                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut buf))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or(0);
                         if n == 0 {
                             return;
                         }
@@ -71,14 +83,14 @@ pub async fn start_pac_server(state: &Arc<AppState>) -> Result<u16, String> {
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or(DEFAULT_PAC);
 
-                            let mixed_port = if let Some(p) = *st.last_mixed_port.lock().await {
+                            let mixed_port = if let Some(p) = st.last_mixed_port.lock().await.filter(|&p| p > 0) {
                                 p
                             } else {
                                 get_runtime_config(&st)
                                     .await
                                     .ok()
                                     .and_then(|r| r.get("mixed-port").and_then(Value::as_u64))
-                                    .filter(|&p| p > 0)
+                                    .filter(|&p| p > 0 && p <= u16::MAX as u64)
                                     .unwrap_or(7897) as u16
                             };
 

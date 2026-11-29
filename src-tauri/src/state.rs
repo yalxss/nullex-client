@@ -103,6 +103,7 @@ pub struct AppState {
 
     pub update_cancel: Arc<AtomicBool>,
     pub shortcuts: Mutex<HashMap<String, String>>,
+    pub allowed_read_paths: std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
     pub current_css: RwLock<String>,
     pub tray_icon: Mutex<Option<tauri::tray::TrayIcon>>,
     pub lightweight_seq: AtomicU64,
@@ -145,6 +146,7 @@ impl Default for AppState {
             install_confirm_tx: Mutex::new(None),
             update_cancel: Arc::new(AtomicBool::new(false)),
             shortcuts: Mutex::new(HashMap::new()),
+            allowed_read_paths: std::sync::Mutex::new(std::collections::HashSet::new()),
             current_css: RwLock::new(String::new()),
             tray_icon: Mutex::new(None),
             lightweight_seq: AtomicU64::new(0),

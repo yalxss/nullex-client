@@ -6,8 +6,8 @@ import { useAppConfig } from './hooks/use-app-config'
 import { useControledMihomoConfig } from './hooks/use-controled-mihomo-config'
 
 const FloatingApp: React.FC = () => {
-  const { appConfig } = useAppConfig()
-  const { controledMihomoConfig } = useControledMihomoConfig()
+  const { appConfig, mutateAppConfig } = useAppConfig()
+  const { controledMihomoConfig, mutateControledMihomoConfig } = useControledMihomoConfig()
   const { proxyMode = false, spinFloatingIcon = true } = appConfig || {}
   const { tun } = controledMihomoConfig || {}
   const proxyModeEnabled = proxyMode
@@ -29,14 +29,21 @@ const FloatingApp: React.FC = () => {
   const spinDuration = spinFloatingIcon && spinSpeed > 0 ? 6 / spinSpeed : null
 
   useEffect(() => {
-    window.electron.ipcRenderer.on('mihomoTraffic', async (_e, info: ControllerTraffic) => {
+    const onTraffic = (_e: unknown, info: ControllerTraffic): void => {
       setUpload(info.up)
       setDownload(info.down)
-    })
-    return (): void => {
-      window.electron.ipcRenderer.removeAllListeners('mihomoTraffic')
     }
-  }, [])
+    const onFloatingUpdated = (): void => {
+      mutateAppConfig()
+      mutateControledMihomoConfig()
+    }
+    window.electron.ipcRenderer.on('mihomoTraffic', onTraffic)
+    window.electron.ipcRenderer.on('floatingUpdated', onFloatingUpdated)
+    return (): void => {
+      window.electron.ipcRenderer.removeListener('mihomoTraffic', onTraffic)
+      window.electron.ipcRenderer.removeListener('floatingUpdated', onFloatingUpdated)
+    }
+  }, [mutateAppConfig, mutateControledMihomoConfig])
 
   return (
     <div className="app-drag h-screen w-screen overflow-hidden">

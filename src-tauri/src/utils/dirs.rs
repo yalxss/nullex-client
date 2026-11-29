@@ -1,5 +1,5 @@
 use chrono::Local;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 static RESOURCE_BASE: OnceLock<PathBuf> = OnceLock::new();
@@ -162,12 +162,77 @@ pub fn profile_config_path() -> PathBuf {
     data_dir().join("profile.yaml")
 }
 
+pub fn validate_safe_id(id: &str) -> Result<&str, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+    {
+        return Err("Invalid identifier".to_string());
+    }
+    Ok(trimmed)
+}
+
+fn safe_id_leaf(id: &str) -> String {
+    if validate_safe_id(id).is_ok() {
+        id.trim().to_string()
+    } else {
+        "__invalid__".to_string()
+    }
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    out.pop();
+                }
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Checks whether `candidate` stays strictly within `base_dir` (lexically and canonically when existing).
+pub fn is_path_within(candidate: &Path, base_dir: &Path) -> bool {
+    let base_norm = normalize_lexical(base_dir);
+    let cand_norm = normalize_lexical(candidate);
+    if !cand_norm.starts_with(&base_norm) {
+        return false;
+    }
+    if let (Ok(base_canon), Ok(cand_canon)) = (
+        std::fs::canonicalize(base_dir),
+        std::fs::canonicalize(candidate),
+    ) {
+        return cand_canon.starts_with(&base_canon);
+    }
+    if let (Ok(base_canon), Some(parent)) = (std::fs::canonicalize(base_dir), candidate.parent()) {
+        if let Ok(parent_canon) = std::fs::canonicalize(parent) {
+            return parent_canon.starts_with(&base_canon);
+        }
+    }
+    true
+}
+
 pub fn profiles_dir() -> PathBuf {
     data_dir().join("profiles")
 }
 
 pub fn profile_path(id: &str) -> PathBuf {
-    profiles_dir().join(format!("{id}.yaml"))
+    let safe = safe_id_leaf(id);
+    profiles_dir().join(format!("{safe}.yaml"))
 }
 
 pub fn mihomo_work_dir() -> PathBuf {
@@ -175,7 +240,11 @@ pub fn mihomo_work_dir() -> PathBuf {
 }
 
 pub fn mihomo_profile_work_dir(id: Option<&str>) -> PathBuf {
-    mihomo_work_dir().join(id.filter(|s| !s.is_empty()).unwrap_or("default"))
+    let safe = match id.filter(|s| !s.is_empty()) {
+        Some(raw) => safe_id_leaf(raw),
+        None => "default".to_string(),
+    };
+    mihomo_work_dir().join(safe)
 }
 
 pub fn mihomo_test_dir() -> PathBuf {
@@ -203,5 +272,25 @@ pub fn rules_dir() -> PathBuf {
 }
 
 pub fn rule_path(id: &str) -> PathBuf {
-    rules_dir().join(format!("{id}.yaml"))
+    let safe = safe_id_leaf(id);
+    rules_dir().join(format!("{safe}.yaml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_ids_and_prevents_traversal() {
+        assert!(validate_safe_id("abc123").is_ok());
+        assert!(validate_safe_id("../evil").is_err());
+        assert!(validate_safe_id("..\\evil").is_err());
+        assert!(validate_safe_id("a/b").is_err());
+        assert!(validate_safe_id("").is_err());
+
+        let escaped = profile_path("../../Windows/System32/cmd");
+        assert!(escaped.starts_with(profiles_dir()));
+        assert!(is_path_within(&profiles_dir().join("ok.yaml"), &profiles_dir()));
+        assert!(!is_path_within(&profiles_dir().join("../config.yaml"), &profiles_dir()));
+    }
 }

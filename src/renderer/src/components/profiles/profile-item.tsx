@@ -16,7 +16,8 @@ import EditRulesModal from './edit-rules-modal'
 import EditInfoModal from './edit-info-modal'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { openFile } from '@renderer/utils/ipc'
+import { openExternalUrl, openFile } from '@renderer/utils/ipc'
+import { toast } from 'sonner'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -215,11 +216,11 @@ const ProfileItem: React.FC<Props> = (props) => {
         break
       }
       case 'home': {
-        open(info.home)
+        openExternalUrl(info.home).catch((e) => toast.error(`${e}`))
         break
       }
       case 'support': {
-        open(info.supportUrl)
+        openExternalUrl(info.supportUrl).catch((e) => toast.error(`${e}`))
         break
       }
     }

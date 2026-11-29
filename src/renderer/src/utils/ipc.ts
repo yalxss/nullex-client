@@ -373,6 +373,12 @@ export async function cancelUpdate(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('cancelUpdate'))
 }
 
+export async function openExternalUrl(url?: string | null): Promise<void> {
+  const trimmed = url?.trim()
+  if (!trimmed) return
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('openExternalUrl', trimmed))
+}
+
 export async function getBufferedLogs(): Promise<ControllerLog[]> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getBufferedLogs'))
 }

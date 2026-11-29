@@ -22,7 +22,7 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { Switch } from '@renderer/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
-import { mihomoUpgradeUI, mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { mihomoUpgradeUI, mihomoHotReloadConfig, openExternalUrl } from '@renderer/utils/ipc'
 import { isValidListenAddress } from '@renderer/utils/validate'
 import { useTranslation } from 'react-i18next'
 import { CloudDownload, ExternalLink, Eye, EyeClosed, RefreshCcw } from 'lucide-react'
@@ -220,27 +220,21 @@ const ControllerSetting: React.FC = () => {
                         : externalController
                       const host = controller.split(':')[0]
                       const port = controller.split(':')[1]
+                      let targetUrl: string
                       if (
                         ['zashboard', 'metacubexd'].find((keyword) =>
                           externalUiUrl.includes(keyword)
                         )
                       ) {
-                        open(
-                          `http://${controller}/ui/#/setup?hostname=${host}&port=${port}&secret=${secret}`
-                        )
+                        targetUrl = `http://${controller}/ui/#/setup?hostname=${host}&port=${port}&secret=${secret}`
                       } else if (externalUiUrl.includes('Razord')) {
-                        open(
-                          `http://${controller}/ui/#/proxies?host=${host}&port=${port}&secret=${secret}`
-                        )
+                        targetUrl = `http://${controller}/ui/#/proxies?host=${host}&port=${port}&secret=${secret}`
+                      } else if (secret && secret.length > 0) {
+                        targetUrl = `http://${controller}/ui/?hostname=${host}&port=${port}&secret=${secret}`
                       } else {
-                        if (secret && secret.length > 0) {
-                          open(
-                            `http://${controller}/ui/?hostname=${host}&port=${port}&secret=${secret}`
-                          )
-                        } else {
-                          open(`http://${controller}/ui/?hostname=${host}&port=${port}`)
-                        }
+                        targetUrl = `http://${controller}/ui/?hostname=${host}&port=${port}`
                       }
+                      openExternalUrl(targetUrl).catch((e) => toast.error(`${e}`))
                     }}
                   >
                     <ExternalLink className="text-lg" />

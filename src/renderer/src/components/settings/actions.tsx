@@ -6,7 +6,6 @@ import SettingCard from '../base/base-setting-card'
 import SettingItem from '../base/base-setting-item'
 import {
   checkUpdate,
-  createHeapSnapshot,
   mihomoVersion,
   quitApp,
   quitWithoutCore,
@@ -163,26 +162,6 @@ const Actions: React.FC<ActionsProps> = (props) => {
           >
             <Button size="sm" onClick={() => localStorage.clear()}>
               {t('settings.actions.clearCache')}
-            </Button>
-          </SettingItem>
-        )}
-        {showHiddenSettings && (
-          <SettingItem
-            title={t('settings.actions.createHeapSnapshot')}
-            actions={
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button size="icon-sm" variant="ghost">
-                    <MessageCircleQuestionMark className="text-lg" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t('settings.actions.createHeapSnapshotHelp')}</TooltipContent>
-              </Tooltip>
-            }
-            divider
-          >
-            <Button size="sm" onClick={createHeapSnapshot}>
-              {t('settings.actions.createHeapSnapshot')}
             </Button>
           </SettingItem>
         )}

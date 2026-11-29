@@ -10,6 +10,7 @@ use zip::ZipArchive;
 
 const ALPHA_RELEASE_URL: &str =
     "https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha";
+const MAX_ALPHA_ARCHIVE_BYTES: usize = 80 * 1024 * 1024;
 
 fn alpha_asset_name() -> Option<&'static str> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
@@ -53,28 +54,44 @@ pub async fn download_alpha_core(state: &Arc<AppState>) -> Result<(), String> {
 
     let version = version.trim();
     let archive_url = format!("{ALPHA_RELEASE_URL}/{asset}-{version}.zip");
-    let archive_bytes = client
+    let resp = client
         .get(&archive_url)
         .send()
         .await
         .map_err(|e| format!("Failed downloading alpha archive: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("Alpha download HTTP error: {e}"))?
+        .map_err(|e| format!("Alpha download HTTP error: {e}"))?;
+    if let Some(cl) = resp.content_length() {
+        if cl > MAX_ALPHA_ARCHIVE_BYTES as u64 {
+            return Err("Alpha archive exceeds maximum allowed size".to_string());
+        }
+    }
+    let archive_bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Failed reading alpha archive bytes: {e}"))?;
+    if archive_bytes.len() > MAX_ALPHA_ARCHIVE_BYTES {
+        return Err("Alpha archive exceeds maximum allowed size".to_string());
+    }
 
     let expected_exe = format!("{asset}.exe");
     let binary = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
             .map_err(|e| format!("Invalid zip archive: {e}"))?;
-        let mut entry = archive
+        let entry = archive
             .by_name(&expected_exe)
             .map_err(|_| format!("{expected_exe}: ENOENT"))?;
+        if entry.size() > MAX_ALPHA_ARCHIVE_BYTES as u64 {
+            return Err("Alpha binary inside zip exceeds maximum size".to_string());
+        }
         let mut out = Vec::new();
         entry
+            .take((MAX_ALPHA_ARCHIVE_BYTES + 1) as u64)
             .read_to_end(&mut out)
             .map_err(|e| format!("Failed reading zip entry: {e}"))?;
+        if out.len() > MAX_ALPHA_ARCHIVE_BYTES {
+            return Err("Alpha binary inside zip exceeds maximum size".to_string());
+        }
         Ok(out)
     })
     .await

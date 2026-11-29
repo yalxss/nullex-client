@@ -12,7 +12,7 @@ import { Progress } from '@renderer/components/ui/progress'
 import { Spinner } from '@renderer/components/ui/spinner'
 import ReactMarkdown from 'react-markdown'
 import React, { useRef, useState } from 'react'
-import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
+import { downloadAndInstallUpdate, openExternalUrl } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 import { Download, X } from 'lucide-react'
 
@@ -84,7 +84,9 @@ const UpdaterModal: React.FC<Props> = (props) => {
               variant="outline"
               className="app-nodrag"
               onClick={() => {
-                open(`https://github.com/yalxss/nullex-client/releases/tag/${version}`)
+                openExternalUrl(`https://github.com/yalxss/nullex-client/releases/tag/${version}`).catch(
+                  (e) => toast.error(`${e}`)
+                )
               }}
             >
               {t('updater.goToDownload')}
@@ -95,7 +97,21 @@ const UpdaterModal: React.FC<Props> = (props) => {
           <div className="markdown-body">
             <ReactMarkdown
               components={{
-                a: ({ ...props }) => <a target="_blank" className="text-primary" {...props} />,
+                a: ({ href, children, ...props }) => (
+                  <a
+                    href={href}
+                    className="text-primary underline cursor-pointer"
+                    onClick={(e) => {
+                      e.preventDefault()
+                      if (href) {
+                        openExternalUrl(href).catch((err) => toast.error(`${err}`))
+                      }
+                    }}
+                    {...props}
+                  >
+                    {children}
+                  </a>
+                ),
                 code: ({ className, children, ...props }) => (
                   <code
                     className={['rounded bg-muted px-1.5 py-0.5 font-mono text-xs', className]

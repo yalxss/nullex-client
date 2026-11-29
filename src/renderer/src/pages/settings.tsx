@@ -8,7 +8,10 @@ import ShortcutConfig from '@renderer/components/settings/shortcut-config'
 import AppearanceConfig from '@renderer/components/settings/appearance-confis'
 import LanguageConfig from '@renderer/components/settings/language-config'
 import ProxySwitches from '@renderer/components/settings/proxy-switches'
+import { openExternalUrl } from '@renderer/utils/ipc'
+import { version as appVersion } from '@renderer/utils/init'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   Github,
   Sliders,
@@ -122,7 +125,9 @@ const Settings: React.FC = () => {
             className="app-nodrag hover:bg-white/10 transition-colors"
             title={t('pages.settings.githubRepo')}
             onClick={() => {
-              window.open('https://github.com/yalxss/nullex-client')
+              openExternalUrl('https://github.com/yalxss/nullex-client').catch((e) =>
+                toast.error(`${e}`)
+              )
             }}
           >
             <Github className="w-4 h-4 text-foreground/80 hover:text-foreground" />
@@ -170,7 +175,7 @@ const Settings: React.FC = () => {
               </p>
             </div>
             <div className="text-[11px] font-mono text-muted-foreground/80 shrink-0 self-start sm:self-center bg-card/60 px-2.5 py-1 rounded-lg border border-border/40">
-              v1.1.0 • Tauri 2
+              v{appVersion || '1.1.1'} • Tauri 2
             </div>
           </div>
         </div>
